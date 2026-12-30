@@ -1,0 +1,14 @@
+name: SendicateMaces
+version: 1.0.0
+main: me.sendicate.SendicateMaces
+api-version: '1.21.11'
+commands:
+  tideult:
+    description: Activate the Tidebreaker ultimate
+  smgive:
+    description: Give a Sendicate mace (twilight, tidebreaker, sharur)
+    usage: /smgive <twilight|tidebreaker|sharur>
+    permission: sendicate.admin
+permissions:
+  sendicate.admin:
+    default: op

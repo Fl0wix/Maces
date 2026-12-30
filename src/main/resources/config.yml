@@ -1,0 +1,8 @@
+# charge is out of 100
+charge-per-second: 0.5        # while underwater AND fighting
+charge-per-hit: 2.0           # each underwater hit
+seconds-underwater-first: 10  # time underwater before charging starts
+combat-seconds: 8             # how long a hit counts as "fighting"
+mobs-count-as-fighting: false # true = mobs charge the bar too (easier)
+screen-edges: true            # needs the resource pack
+riptide-cooldown-ticks: 30
