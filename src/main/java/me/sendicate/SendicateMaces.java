@@ -16,6 +16,7 @@ import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -23,10 +24,12 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.CrafterCraftEvent;
 import org.bukkit.event.enchantment.EnchantItemEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
@@ -45,6 +48,8 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scoreboard.Team;
 
+import java.io.File;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.*;
 
@@ -64,6 +69,7 @@ public class SendicateMaces extends JavaPlugin implements Listener {
     private final Map<UUID, State> states = new HashMap<>();
     private NamespacedKey idKey, healthKey;
     private Enchantment lunge;
+    private final Set<String> crafted = new HashSet<>();
 
     @Override
     public void onEnable() {
@@ -72,6 +78,7 @@ public class SendicateMaces extends JavaPlugin implements Listener {
         healthKey = new NamespacedKey(this, "sharur_health");
         lunge = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT)
                 .get(NamespacedKey.minecraft("lunge"));
+        crafted.addAll(YamlConfiguration.loadConfiguration(craftedFile()).getStringList("crafted"));
         addRecipes();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 10L, 10L);
@@ -114,7 +121,7 @@ public class SendicateMaces extends JavaPlugin implements Listener {
         if (id.equals(TIDE)) m.addEnchant(Enchantment.RIPTIDE, 4, true);
         if (id.equals(SHARUR)) {
             m.addEnchant(Enchantment.FIRE_ASPECT, 2, true);
-            m.addEnchant(Enchantment.SHARPNESS, 5, true);
+            m.addEnchant(Enchantment.SHARPNESS, 7, true);
         }
         item.setItemMeta(m);
         return item;
@@ -127,25 +134,22 @@ public class SendicateMaces extends JavaPlugin implements Listener {
 
     private void addRecipes() {
         ShapedRecipe t = new ShapedRecipe(new NamespacedKey(this, TWILIGHT), createMace(TWILIGHT));
-        t.shape("ESE", "CMC", "ENE");
-        t.setIngredient('E', Material.ECHO_SHARD);
-        t.setIngredient('S', Material.NETHER_STAR);
-        t.setIngredient('C', Material.CRYING_OBSIDIAN);
+        t.shape("NEN", "EME", "NEN");
         t.setIngredient('N', Material.NETHERITE_INGOT);
+        t.setIngredient('E', Material.ECHO_SHARD);
         t.setIngredient('M', Material.MACE);
 
         ShapedRecipe w = new ShapedRecipe(new NamespacedKey(this, TIDE), createMace(TIDE));
         w.shape("NHN", "HMH", "NHN");
-        w.setIngredient('N', Material.NAUTILUS_SHELL);
+        w.setIngredient('N', Material.NETHERITE_INGOT);
         w.setIngredient('H', Material.HEART_OF_THE_SEA);
         w.setIngredient('M', Material.MACE);
 
         ShapedRecipe s = new ShapedRecipe(new NamespacedKey(this, SHARUR), createMace(SHARUR));
-        s.shape("BDB", "SMS", "BCB");
-        s.setIngredient('B', Material.NETHERITE_BLOCK);
-        s.setIngredient('D', Material.DRAGON_HEAD);
-        s.setIngredient('S', Material.NETHER_STAR);
-        s.setIngredient('C', Material.HEAVY_CORE);
+        s.shape("ANA", "GMG", "ANA");
+        s.setIngredient('A', Material.ENCHANTED_GOLDEN_APPLE);
+        s.setIngredient('N', Material.NETHERITE_INGOT);
+        s.setIngredient('G', Material.GOLD_BLOCK);
         s.setIngredient('M', Material.MACE);
 
         Bukkit.addRecipe(t);
@@ -153,11 +157,67 @@ public class SendicateMaces extends JavaPlugin implements Listener {
         Bukkit.addRecipe(s);
     }
 
-    // stop custom maces being used up as ingredients, or having enchants ground off
+    // ---------------- one of each, then no more ----------------
+
+    private File craftedFile() { return new File(getDataFolder(), "crafted.yml"); }
+
+    private void saveCrafted() {
+        YamlConfiguration y = new YamlConfiguration();
+        y.set("crafted", new ArrayList<>(crafted));
+        try { y.save(craftedFile()); }
+        catch (IOException ex) { getLogger().severe("Could not save crafted.yml: " + ex.getMessage()); }
+    }
+
+    private boolean blocked(ItemStack result) {
+        if (result == null) return false;
+        String id = maceId(result);
+        if (id != null) return crafted.contains(id);
+        return result.getType() == Material.MACE && crafted.size() >= 3
+                && getConfig().getBoolean("block-normal-mace-when-all-crafted", true);
+    }
+
     @EventHandler
     public void onCraft(PrepareItemCraftEvent e) {
         for (ItemStack i : e.getInventory().getMatrix())
             if (maceId(i) != null) { e.getInventory().setResult(null); return; }
+        if (blocked(e.getInventory().getResult())) e.getInventory().setResult(null);
+    }
+
+    // legendary maces are handed over by hand so shift-clicks etc. can't make two
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onTake(CraftItemEvent e) {
+        ItemStack result = e.getInventory().getResult();
+        if (blocked(result)) { e.setCancelled(true); return; }
+        String id = maceId(result);
+        if (id == null || !(e.getWhoClicked() instanceof Player p)) return;
+        e.setCancelled(true);
+        if (p.getInventory().firstEmpty() == -1) {
+            p.sendMessage(Component.text("Free up an inventory slot first.", NamedTextColor.RED));
+            return;
+        }
+        ItemStack[] matrix = e.getInventory().getMatrix();
+        for (ItemStack i : matrix)
+            if (i != null && !i.isEmpty()) i.setAmount(i.getAmount() - 1);
+        e.getInventory().setMatrix(matrix);
+        e.getInventory().setResult(null);
+        p.getInventory().addItem(createMace(id));
+        crafted.add(id);
+        saveCrafted();
+        announce(p, result);
+    }
+
+    private void announce(Player p, ItemStack mace) {
+        int left = 3 - crafted.size();
+        Bukkit.broadcast(Component.text(p.getName() + " has obtained ", NamedTextColor.GOLD)
+                .append(mace.getItemMeta().displayName())
+                .append(Component.text(left > 0 ? "! " + left + "/3 remaining" : "!", NamedTextColor.GOLD)));
+        if (left == 0)
+            Bukkit.broadcast(Component.text("All the weapons have been crafted!", NamedTextColor.RED));
+    }
+
+    @EventHandler
+    public void onCrafter(CrafterCraftEvent e) {
+        if (maceId(e.getResult()) != null || blocked(e.getResult())) e.setCancelled(true);
     }
 
     @EventHandler
@@ -272,7 +332,11 @@ public class SendicateMaces extends JavaPlugin implements Listener {
             }
             boolean sharur = hasMace(p, SHARUR);
             setExtraHealth(p, sharur);
-            if (sharur) effect(p, PotionEffectType.STRENGTH, 2);
+            if (sharur) {
+                effect(p, PotionEffectType.STRENGTH, 2);
+                effect(p, PotionEffectType.SPEED, 2);
+                effect(p, PotionEffectType.RESISTANCE, 1);
+            }
 
             boolean tide = hasMace(p, TIDE);
             if (tide) {
@@ -433,6 +497,12 @@ public class SendicateMaces extends JavaPlugin implements Listener {
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) return true;
         if (cmd.getName().equalsIgnoreCase("smgive")) {
+            if (args.length == 1 && args[0].equals("reset")) {
+                crafted.clear();
+                saveCrafted();
+                p.sendMessage(Component.text("Craft limit reset: 3/3 available.", NamedTextColor.GREEN));
+                return true;
+            }
             if (args.length != 1 || !List.of(TWILIGHT, TIDE, SHARUR).contains(args[0])) return false;
             p.getInventory().addItem(createMace(args[0]));
             return true;
